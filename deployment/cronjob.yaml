@@ -1,10 +1,11 @@
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: nest-winston-log-cleanup
-  namespace: cronjob
+  name: nest-scheduled-task
+  namespace: default
   labels:
-    app: nest-winston-log-cleanup
+    app: nest-scheduled-task
+    service: nestjs-api
 spec:
   schedule: '0 3 * * *'
   concurrencyPolicy: Forbid
@@ -13,19 +14,25 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 1
+      ttlSecondsAfterFinished: 3600
       template:
         metadata:
           labels:
-            app: nest-winston-log-cleanup
+            app: nest-scheduled-task
+            service: nestjs-api
         spec:
           restartPolicy: OnFailure
           containers:
-            - name: chatchat-winston-log-cleanup
-              image: curlimages/curl:latest
+            - name: nest-scheduled-task
+              image: curlimages/curl:8.16.0
               args:
-                - --fail
+                - --fail-with-body
                 - --show-error
                 - --silent
+                - --connect-timeout
+                - '5'
+                - --max-time
+                - '30'
                 - -X
                 - POST
                 - -H
@@ -34,10 +41,26 @@ spec:
                 - 'x-webhook-password: $(WEBHOOK_PASSWORD)'
                 - -d
                 - '{}'
-                - 'http://nest-api.default.svc.cluster.local:5600/webhook/logs/cleanup'
+                - 'http://nest-api.default.svc.cluster.local:5300/webhook/scheduled-task'
               env:
                 - name: WEBHOOK_PASSWORD
                   valueFrom:
                     secretKeyRef:
-                      name: cbd
+                      name: nest-api
                       key: WEBHOOK_PASSWORD
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  cpu: 100m
+                  memory: 64Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                seccompProfile:
+                  type: RuntimeDefault

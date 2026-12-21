@@ -1,8 +1,9 @@
-import { type User } from '@prisma/client';
 import { Socket as IOSocket } from 'socket.io';
 
+import { type AuthenticatedUser } from '@/domain/auth/auth.service.js';
+
 export class Socket extends IOSocket {
-  user?: User;
+  user?: AuthenticatedUser;
   roomType?: string;
   roomId?: string;
   room?: string;

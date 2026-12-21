@@ -52,10 +52,13 @@ export class RequestLoggerMiddleware implements NestMiddleware {
           LOGGER_CONTEXT.WEB,
         );
       } else {
-        if (req.url !== InternalUrl.HEALTH_CHECK) {
+        const path = sanitizeLogUrl(req.originalUrl || req.url) ?? '';
+        const isHealthCheck =
+          path === InternalUrl.HEALTH_CHECK || path.startsWith(`${InternalUrl.HEALTH_CHECK}/`);
+        if (!isHealthCheck) {
           this.logger.log(
             {
-              message: `[${req.method}] ${sanitizeLogUrl(req.originalUrl || req.url)} - ${statusCode}`,
+              message: `[${req.method}] ${path} - ${statusCode}`,
               ...common,
             },
             LOGGER_CONTEXT.WEB,

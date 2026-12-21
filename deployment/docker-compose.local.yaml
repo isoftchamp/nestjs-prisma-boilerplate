@@ -1,26 +1,28 @@
 services:
-  redis:
-    image: 'redis'
-    networks:
-      - es-net
-  api:
-    env_file: ./.env
-    build:
-      context: ..
-      dockerfile: ./deployment/Dockerfile
-    image: 'nestjs-prisma-api'
-    volumes:
-      - ./src:/app/src
-      - /var/log/nestjs-prisma:/var/log/nestjs-prisma
+  mongodb:
+    image: mongo:7
     ports:
-      - '5100:5100'
-    links:
-      - 'redis'
+      - '27017:27017'
+    healthcheck:
+      test: ['CMD', 'mongosh', '--eval', 'db.runCommand({ ping: 1 })']
+      interval: 10s
+      timeout: 5s
+      retries: 5
     networks:
-      - es-net
-    depends_on:
-      - 'redis'
+      - app-net
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - app-net
 
 networks:
-  es-net:
+  app-net:
     driver: bridge

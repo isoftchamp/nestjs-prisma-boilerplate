@@ -11,19 +11,27 @@ import { createAdapter } from '@socket.io/redis-adapter';
 import { createClient, createCluster } from 'redis';
 import { Server, Socket } from 'socket.io';
 
+import { parseAllowedCors } from '@/config/app.config.js';
 import { type Configuration, configuration } from '@/config/configuration.js';
 import { RedisMode } from '@/config/environment.js';
 import { LOGGER_CONTEXT } from '@/logging/logger.constants.js';
 
 import { SocketAuthMiddleware } from './socket-auth.middleware.js';
-import { WEBSOCKET_CORS_ORIGINS, WEBSOCKET_TRANSPORTS } from './websocket.constants.js';
+import { WEBSOCKET_TRANSPORTS } from './websocket.constants.js';
 import { WsExceptionFilter } from './ws-exception.filter.js';
+
+const websocketCorsOrigins = parseAllowedCors(process.env.ALLOWED_CORS);
 
 @WebSocketGateway({
   transports: WEBSOCKET_TRANSPORTS,
-  cors: {
-    origin: WEBSOCKET_CORS_ORIGINS,
-  },
+  ...(websocketCorsOrigins.length > 0
+    ? {
+        cors: {
+          origin: websocketCorsOrigins,
+          credentials: true,
+        },
+      }
+    : {}),
 })
 @UseFilters(WsExceptionFilter)
 export class WebsocketGateway
@@ -62,11 +70,15 @@ export class WebsocketGateway
           },
         });
       } else {
+        const discoveryUrl = new URL(redisUrl);
         this.redisPubClient = createCluster({
           rootNodes: [{ url: redisUrl }],
           useReplicas: true,
           defaults: {
+            username: discoveryUrl.username ? decodeURIComponent(discoveryUrl.username) : undefined,
+            password: discoveryUrl.password ? decodeURIComponent(discoveryUrl.password) : undefined,
             socket: {
+              ...(discoveryUrl.protocol === 'rediss:' ? { tls: true } : {}),
               reconnectStrategy: (retries) => Math.min(retries * 100, 5000),
             },
           },

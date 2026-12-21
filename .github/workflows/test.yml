@@ -1,14 +1,15 @@
 name: Run Tests
 
 on:
-  # push:
-  #   branches:
-  #     - main
-  #     - staging
-  #     - develop
   pull_request:
     branches:
+      - main
+      - staging
       - develop
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 env:
   NODE_OPTIONS: '--max_old_space_size=8192'
@@ -27,20 +28,18 @@ env:
   ADMIN_TOKEN_EXPIRE_IN: '15m'
   ADMIN_REFRESH_TOKEN_EXPIRE_IN: '7d'
 
-  DATABASE_URL: 'mongodb://mongodb:27017/nestjs-prisma-boilerplate'
+  DATABASE_URL: 'mongodb://127.0.0.1:27017/nestjs-prisma-boilerplate'
 
   CACHE_MODE: 'redis'
-  CACHE_TTL: '3600'
-
-  USE_QUEUE: 'true'
+  CACHE_TTL: '3600000'
 
   REDIS_MODE: 'single'
-  REDIS_URL: 'redis://redis:6379'
+  REDIS_URL: 'redis://127.0.0.1:6379'
 
   LOGGER_TYPE: 'winston'
   LOGGER_MAX_FILES: '30d'
   LOGGER_LEVEL: 'warn'
-  LOGGER_DATABASE_URL: 'mongodb://mongodb:27017/nestjs-prisma-boilerplate'
+  LOGGER_DATABASE_URL: 'mongodb://127.0.0.1:27017/nestjs-prisma-boilerplate'
 
   SWAGGER_TITLE: 'NestJS Prisma Boilerplate'
   SWAGGER_DESCRIPTION: 'NestJS Prisma Boilerplate'
@@ -48,16 +47,127 @@ env:
   SWAGGER_FAVICON: 'https://nestjs.com/img/logo-small.svg'
   SWAGGER_ENDPOINT: '/swagger'
 
-  UPLOAD_PATH: 'uploads'
+  UPLOAD_FOLDER: 'uploads'
   BODY_SIZE: '10mb'
 
 jobs:
-  test:
+  changes:
     runs-on: ubuntu-latest
-    container: node:krypton-alpine
+    outputs:
+      application: ${{ steps.changes.outputs.application }}
+      manifests: ${{ steps.changes.outputs.manifests }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Detect changed paths
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          changed_files="$RUNNER_TEMP/changed-files"
+          git cat-file -e "${BASE_SHA}^{commit}"
+          git cat-file -e "${HEAD_SHA}^{commit}"
+          git diff --name-only --diff-filter=ACDMRT "$BASE_SHA...$HEAD_SHA" > "$changed_files"
+
+          application=false
+          manifests=false
+
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            echo "Changed: $file"
+
+            case "$file" in
+              src/*|test/*|prisma/*|prisma*.config.ts|scripts/*|public/*|package.json|yarn.lock|.nvmrc|nest-cli.json|rspack*.js|tsconfig*.json|vitest.config*.mts|deployment/Dockerfile|.dockerignore|.eslintrc*|eslint.config.*|.prettierrc*|prettier.config.*|.github/workflows/test.yml)
+                application=true
+                ;;
+            esac
+
+            case "$file" in
+              deployment/*.yml|deployment/*.yaml|k8s/*.yml|k8s/*.yaml)
+                manifests=true
+                ;;
+            esac
+          done < "$changed_files"
+
+          echo "application=$application" >> "$GITHUB_OUTPUT"
+          echo "manifests=$manifests" >> "$GITHUB_OUTPUT"
+
+      - name: Install YAML validation tools
+        if: steps.changes.outputs.manifests == 'true'
+        run: python3 -c "import yaml" 2>/dev/null || (sudo apt-get update && sudo apt-get install --yes python3-yaml)
+
+      - name: Validate changed deployment and Kubernetes YAML
+        if: steps.changes.outputs.manifests == 'true'
+        run: |
+          set -euo pipefail
+
+          while IFS= read -r file; do
+            case "$file" in
+              deployment/*.yml|deployment/*.yaml|k8s/*.yml|k8s/*.yaml)
+                [ -f "$file" ] || continue
+                python3 - "$file" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          import yaml
+
+          path = pathlib.Path(sys.argv[1])
+          if path.is_symlink():
+              raise ValueError(f"{path}: symbolic links are not valid manifest inputs")
+          content = path.read_text()
+          replacements = {
+              "{{BASE_REPOSITORY}}": "registry.example.invalid",
+              "{{SHORTHASH}}": "deadbee",
+              "{{APP_ENV}}": "stg",
+          }
+          for placeholder, value in replacements.items():
+              content = content.replace(placeholder, value)
+
+          if re.search(r"\{\{[A-Z][A-Z0-9_]*\}\}", content):
+              raise ValueError(f"{path}: unresolved template placeholder")
+
+          documents = [document for document in yaml.safe_load_all(content) if document is not None]
+          if not documents:
+              raise ValueError(f"{path}: contains no YAML documents")
+
+          known_kubernetes_manifest = not path.name.startswith("docker-compose.")
+          for index, document in enumerate(documents, start=1):
+              if not isinstance(document, dict):
+                  raise ValueError(f"{path}: document {index} is not a mapping")
+              if known_kubernetes_manifest and not (
+                  document.get("apiVersion") and document.get("kind")
+              ):
+                  raise ValueError(
+                      f"{path}: document {index} must define apiVersion and kind"
+                  )
+
+          print(f"Validated {path} ({len(documents)} document(s))")
+          PY
+                ;;
+            esac
+          done < "$RUNNER_TEMP/changed-files"
+
+      - name: No applicable validation
+        if: steps.changes.outputs.application != 'true' && steps.changes.outputs.manifests != 'true'
+        run: echo "No application or deployment manifest paths changed; validation skipped."
+
+  node-checks:
+    needs: changes
+    if: needs.changes.outputs.application == 'true'
+    runs-on: ubuntu-latest
     services:
       redis:
-        image: redis
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
@@ -66,6 +176,8 @@ jobs:
 
       mongodb:
         image: mongo:7
+        ports:
+          - 27017:27017
         options: >-
           --health-cmd "mongosh --eval 'db.runCommand({ ping: 1 })'"
           --health-interval 10s
@@ -75,26 +187,38 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
 
-      - name: Cache node_modules
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Cache installed dependencies
+        id: dependencies
         uses: actions/cache@v4
         with:
           path: |
             ~/.npm
             ~/.cache/yarn
             ${{ github.workspace }}/node_modules
-          key: ${{ runner.os }}-cb-backend-${{ hashFiles('**/yarn.lock') }}
+          key: ${{ runner.os }}-nestjs-prisma-boilerplate-${{ hashFiles('**/yarn.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cb-backend-
+            ${{ runner.os }}-nestjs-prisma-boilerplate-
 
       - name: Install dependencies
+        if: steps.dependencies.outputs.cache-hit != 'true'
         run: yarn install --frozen-lockfile
 
       - name: Run prisma:generate
         run: yarn prisma:generate
 
       - name: Run lint
-        run: yarn lint
+        run: yarn lint:check
+
+      - name: Run typecheck
+        run: yarn typecheck
 
       - name: Run unit tests
         run: yarn test
@@ -104,3 +228,58 @@ jobs:
 
       - name: Run build
         run: yarn build
+
+  docker-verify:
+    needs: changes
+    if: needs.changes.outputs.application == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Build production runtime image
+        run: docker build --tag nestjs-prisma-runtime-test --file deployment/Dockerfile .
+
+      - name: Verify production image contents
+        run: |
+          test "$(docker image inspect --format '{{.Config.User}}' nestjs-prisma-runtime-test)" = node
+          docker run --rm --entrypoint /bin/sh nestjs-prisma-runtime-test -c '
+            set -eu
+            test -f /app/build/api/main.js
+            test -f /app/build/worker/main.js
+            test -f /app/public/index.html
+            test -d /app/node_modules/.prisma
+            test ! -d /app/src
+            test ! -d /app/prisma
+            test ! -e /app/node_modules/.bin/tsc
+            test ! -e /app/node_modules/.bin/prisma
+            ! find /app/build -type f -name "*.spec.js" | grep -q .
+          '
+
+  test:
+    runs-on: ubuntu-latest
+    needs:
+      - changes
+      - node-checks
+      - docker-verify
+    if: always()
+    steps:
+      - name: Require all CI checks to pass
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          APPLICATION_CHANGED: ${{ needs.changes.outputs.application }}
+          NODE_CHECKS_RESULT: ${{ needs.node-checks.result }}
+          DOCKER_VERIFY_RESULT: ${{ needs.docker-verify.result }}
+        run: |
+          set -euo pipefail
+
+          test "$CHANGES_RESULT" = success
+          case "$APPLICATION_CHANGED" in
+            true) expected=success ;;
+            false) expected=skipped ;;
+            *) exit 1 ;;
+          esac
+          test "$NODE_CHECKS_RESULT" = "$expected"
+          test "$DOCKER_VERIFY_RESULT" = "$expected"

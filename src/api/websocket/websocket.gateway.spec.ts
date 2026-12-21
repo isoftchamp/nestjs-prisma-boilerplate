@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import { Socket, io } from 'socket.io-client';
 
 import { CoreModule } from '@/core.module.js';
+import { PrismaService } from '@/data-access/prisma.service.js';
 import { AuthModule } from '@/domain/auth/auth.module.js';
 
 import { SocketAuthMiddleware } from './socket-auth.middleware.js';
@@ -27,7 +28,10 @@ async function createNestApp(...gateways: Provider[]): Promise<INestApplication>
         useValue: mockSocketAuthMiddleware, // Use the mocked middleware
       },
     ],
-  }).compile();
+  })
+    .overrideProvider(PrismaService)
+    .useValue({ $connect: vi.fn(), $disconnect: vi.fn() })
+    .compile();
   return testingModule.createNestApplication();
 }
 

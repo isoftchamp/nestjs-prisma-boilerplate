@@ -1,18 +1,12 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { Prisma, User } from '@prisma/client';
-import { type HashOptions, argon2id, hash, verify } from 'argon2';
+import { Prisma, type User } from '@prisma/client';
 
 import { PrismaService } from '@/data-access/prisma.service.js';
 
-export type AuthenticatedUser = Omit<User, 'password'>;
+import { hashPassword, verifyPassword } from './password.helper.js';
 
-const ARGON2_OPTIONS: HashOptions = {
-  type: argon2id,
-  memoryCost: 19 * 1024,
-  timeCost: 2,
-  parallelism: 1,
-};
+export type AuthenticatedUser = Omit<User, 'password'>;
 
 @Injectable()
 export class AuthService {
@@ -20,6 +14,11 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private prisma: PrismaService,
   ) {}
+
+  toAuthenticatedUser(user: User): AuthenticatedUser {
+    const { password: _password, ...authenticatedUser } = user;
+    return authenticatedUser;
+  }
 
   async validateUser({
     email,
@@ -34,12 +33,11 @@ export class AuthService {
       return null;
     }
 
-    if (!(await verify(user.password, password))) {
+    if (!(await verifyPassword(password, user.password))) {
       return null;
     }
 
-    const { password: _password, ...authenticatedUser } = user;
-    return authenticatedUser;
+    return this.toAuthenticatedUser(user);
   }
 
   async login(user: Pick<User, 'email' | 'id'>) {
@@ -55,15 +53,23 @@ export class AuthService {
     });
   }
 
+  async findAuthenticatedUserByEmail(email: string): Promise<AuthenticatedUser | null> {
+    const user = await this.findUserByEmail(email);
+    return user ? this.toAuthenticatedUser(user) : null;
+  }
+
   async deleteUser(id: string): Promise<void> {
     await this.prisma.user.delete({ where: { id } });
   }
 
   public async saveUser(data: Prisma.UserCreateInput): Promise<User> {
-    data.password = await hash(data.password, ARGON2_OPTIONS);
+    const password = await hashPassword(data.password);
     try {
       return await this.prisma.user.create({
-        data,
+        data: {
+          ...data,
+          password,
+        },
       });
     } catch (error: unknown) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {

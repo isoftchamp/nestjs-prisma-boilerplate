@@ -1,33 +1,21 @@
 import { ForbiddenException, Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
-import { type Request, type Response, json, urlencoded } from 'express';
+import { json, urlencoded } from 'express';
 import 'reflect-metadata';
 import 'winston-daily-rotate-file';
 
 import { type Configuration, configuration } from '@/config/configuration.js';
 import { LoggerType } from '@/config/environment.js';
-import { type WinstonLoggerOptions, getWinstronLogger } from '@/logging/logger.factory.js';
+import { type WinstonLoggerOptions, getWinstonLogger } from '@/logging/logger.factory.js';
 import { RuntimeLifecycleService } from '@/redis/redis-resources.service.js';
 
 import { ApiModule } from './api.module.js';
 import { AllExceptionFilter } from './filters/http-exception.filter.js';
 import { setupSwagger } from './swagger.js';
 
-const rawBodyBuffer = (req: Request, _res: Response, buffer: Buffer, _encoding: string) => {
-  if (!req.headers['stripe-signature']) {
-    return;
-  }
-
-  if (buffer && buffer.length) {
-    (req as Request & { rawBody?: Buffer }).rawBody = buffer;
-  }
-};
-
 async function bootstrap() {
-  const web = await NestFactory.create(ApiModule, {
-    rawBody: true,
-  });
+  const web = await NestFactory.create(ApiModule);
   web.enableShutdownHooks();
 
   const config = web.get<Configuration>(configuration.KEY);
@@ -54,7 +42,7 @@ async function bootstrap() {
       nodeName: logging.nodeName,
     };
 
-    const winstonLogger = getWinstronLogger(loggerOptions);
+    const winstonLogger = getWinstonLogger(loggerOptions);
     web.get(RuntimeLifecycleService).setLogger(winstonLogger);
     web.useLogger(winstonLogger);
   }
@@ -70,31 +58,32 @@ async function bootstrap() {
   const bodySize = app.bodySize;
   web.use(
     json({
-      verify: rawBodyBuffer,
       limit: bodySize,
       type: ['application/json', 'application/webhook+json'],
     }),
   );
-  web.use(urlencoded({ verify: rawBodyBuffer, limit: bodySize, extended: true }));
+  web.use(urlencoded({ limit: bodySize, extended: true }));
   web.use(cookieParser());
 
   web.useGlobalFilters(new AllExceptionFilter(app, logger));
 
   setupSwagger(web);
 
-  web.enableCors({
-    origin: (
-      origin: string | undefined,
-      callback: (error: Error | null, origin?: boolean | string) => void,
-    ) => {
-      if (!origin || app.allowedCors.includes(origin)) {
-        callback(null, origin);
-      } else {
-        callback(new ForbiddenException(`Not allowed by CORS (${origin})`));
-      }
-    },
-    credentials: true,
-  });
+  if (app.allowedCors.length > 0) {
+    web.enableCors({
+      origin: (
+        origin: string | undefined,
+        callback: (error: Error | null, origin?: boolean | string) => void,
+      ) => {
+        if (!origin || app.allowedCors.includes(origin)) {
+          callback(null, origin);
+        } else {
+          callback(new ForbiddenException(`Not allowed by CORS (${origin})`));
+        }
+      },
+      credentials: true,
+    });
+  }
 
   await web.listen(app.apiPort);
 

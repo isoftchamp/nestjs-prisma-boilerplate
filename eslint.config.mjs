@@ -3,6 +3,10 @@ import tseslint from '@typescript-eslint/eslint-plugin';
 import tsParser from '@typescript-eslint/parser';
 import prettierRecommended from 'eslint-plugin-prettier/recommended';
 import globals from 'globals';
+import { resolve } from 'node:path';
+
+import { ownerImportStyle } from './scripts/owner-import-style.mjs';
+import tsconfig from './tsconfig.json' with { type: 'json' };
 
 export default [
   {
@@ -50,6 +54,17 @@ export default [
       'no-duplicate-imports': 'error',
       'no-console': 'warn',
     },
+  },
+  {
+    files: ['src/**/*.ts'],
+    plugins: {
+      'owner-import': ownerImportStyle({
+        root: import.meta.dirname,
+        paths: tsconfig.compilerOptions.paths,
+        sourceRootFor: () => resolve(import.meta.dirname, 'src'),
+      }),
+    },
+    rules: { 'owner-import/style': 'error' },
   },
   prettierRecommended,
 ];

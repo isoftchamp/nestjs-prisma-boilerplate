@@ -44,10 +44,6 @@ const environmentSchema = z.object({
 
   CACHE_MODE: z.enum(CacheMode).default(CacheMode.Redis),
   CACHE_TTL: z.coerce.number().int().nonnegative().default(3600000),
-  USE_QUEUE: z
-    .enum(['true', 'false'])
-    .default('true')
-    .transform((value) => value === 'true'),
 
   REDIS_MODE: z.enum(RedisMode).default(RedisMode.Single),
   REDIS_URL: z.string().min(1).default('redis://127.0.0.1:6379'),

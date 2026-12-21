@@ -1,11 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
-import { User } from '@prisma/client';
+import { type User } from '@prisma/client';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 
 import { type Configuration, configuration } from '@/config/configuration.js';
 
-import { AuthService } from '../auth.service.js';
+import { AuthService, type AuthenticatedUser } from '../auth.service.js';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -20,7 +20,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: Pick<User, 'email'>) {
-    return await this.authService.findUserByEmail(payload.email);
+  async validate(payload: Pick<User, 'email'>): Promise<AuthenticatedUser | null> {
+    return await this.authService.findAuthenticatedUserByEmail(payload.email);
   }
 }

@@ -4,7 +4,8 @@ WORKDIR /app
 
 COPY ["package.json", "yarn.lock", "prisma.config.ts", "./"]
 COPY prisma ./prisma
-RUN yarn install --frozen-lockfile
+RUN yarn install --frozen-lockfile --ignore-scripts
+RUN yarn prisma:generate
 
 FROM dependencies AS builder
 
@@ -32,7 +33,7 @@ LABEL version="1.0"
 LABEL description="NestJS API runtime image"
 
 ENV NODE_ENV=production
-ENV HEALTHCHECK_PORT=5100
+ENV HEALTHCHECK_PORT=5000
 
 WORKDIR /app
 
@@ -46,7 +47,7 @@ RUN mkdir -p /app/logs && chown node:node /app/logs
 
 USER node
 
-EXPOSE 5100
+EXPOSE 5000 5001
 
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:' + process.env.HEALTHCHECK_PORT + '/healthcheck').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"

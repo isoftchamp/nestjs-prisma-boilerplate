@@ -5,7 +5,7 @@ import 'winston-daily-rotate-file';
 
 import { type Configuration, configuration } from '@/config/configuration.js';
 import { LoggerType } from '@/config/environment.js';
-import { type WinstonLoggerOptions, getWinstronLogger } from '@/logging/logger.factory.js';
+import { type WinstonLoggerOptions, getWinstonLogger } from '@/logging/logger.factory.js';
 import { RuntimeLifecycleService } from '@/redis/redis-resources.service.js';
 
 import { WorkerModule } from './worker.module.js';
@@ -37,7 +37,7 @@ async function bootstrap() {
       nodeName: logging.nodeName,
     };
 
-    const winstonLogger = getWinstronLogger(loggerOptions);
+    const winstonLogger = getWinstonLogger(loggerOptions);
     worker.get(RuntimeLifecycleService).setLogger(winstonLogger);
     worker.useLogger(winstonLogger);
   }

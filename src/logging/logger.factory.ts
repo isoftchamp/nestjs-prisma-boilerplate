@@ -36,14 +36,14 @@ export type WinstonLoggerOptions = {
   nodeName?: string;
 };
 
-export function getWinstronLogger(options: WinstonLoggerOptions) {
+export function getWinstonLogger(options: WinstonLoggerOptions) {
   const {
     maxFiles,
     datePattern,
     defaultContext,
     logLevel,
     dbUrl,
-    dbCollectionSuffix,
+    dbCollectionSuffix = 'app',
     ...metadata
   } = options;
   const transportsArr: Transport[] = [

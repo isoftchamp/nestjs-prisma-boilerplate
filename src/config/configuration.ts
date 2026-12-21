@@ -6,7 +6,6 @@ import { createCacheConfig } from './cache.config.js';
 import { createDatabaseConfig } from './database.config.js';
 import { parseEnvironment } from './environment.js';
 import { createLoggingConfig } from './logging.config.js';
-import { createQueueConfig } from './queue.config.js';
 import { createRedisConfig } from './redis.config.js';
 import { createSwaggerConfig } from './swagger.config.js';
 
@@ -19,7 +18,6 @@ export const configuration = registerAs('configuration', () => {
     cache: createCacheConfig(environment),
     database: createDatabaseConfig(environment),
     logging: createLoggingConfig(environment),
-    queue: createQueueConfig(environment),
     redis: createRedisConfig(environment),
     swagger: createSwaggerConfig(environment),
   };

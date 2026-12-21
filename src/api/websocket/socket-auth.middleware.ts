@@ -19,10 +19,15 @@ export class SocketAuthMiddleware implements NestMiddleware {
   ) {}
 
   async use(socket: Socket, next: (err?: ExtendedError) => void): Promise<void> {
+    const authHeader = socket.handshake?.headers?.authorization;
+    const bearerToken =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : undefined;
     const token =
-      typeof socket.handshake?.query?.token === 'string'
-        ? socket.handshake?.query?.token
-        : socket.handshake?.headers?.authorization?.split(' ')[1];
+      typeof socket.handshake?.auth?.token === 'string' && socket.handshake.auth.token.trim()
+        ? socket.handshake.auth.token.trim()
+        : bearerToken;
 
     if (!token) {
       return next(new UnauthorizedException());
@@ -32,7 +37,7 @@ export class SocketAuthMiddleware implements NestMiddleware {
       const payload = this.jwtService.verify(token, {
         secret: this.config.auth.user.secret,
       });
-      const user = await this.authService.findUserByEmail(payload.email);
+      const user = await this.authService.findAuthenticatedUserByEmail(payload.email);
       if (!user) {
         throw new UnauthorizedException();
       }

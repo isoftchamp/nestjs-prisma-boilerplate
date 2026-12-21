@@ -1,11 +1,20 @@
 pipeline {
   agent any
+  options {
+    disableConcurrentBuilds()
+  }
+  parameters {
+    booleanParam(
+      name: 'FORCE_DEPLOY',
+      defaultValue: false,
+      description: 'Build and deploy even when no deployment inputs changed'
+    )
+  }
   environment {
     SHORTHASH = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
-    APP_ENV = ''
-    GKE_CLUSTER = ''
-    GKE_REGION = 'asia-southeast1-a'
-    GCR_REPO = 'nest-api'
+    ARTIFACT_REGISTRY = 'asia-southeast1-docker.pkg.dev'
+    ARTIFACT_REGISTRY_REPO = 'apps'
+    IMAGE_REPO = 'nest-api'
   }
 
   stages {
@@ -14,104 +23,164 @@ pipeline {
         script {
           def BRANCH = env.BRANCH_NAME
           if (BRANCH == 'main') {
-            APP_ENV = 'prod'
+            env.APP_ENV = 'prd'
+            env.GKE_CLUSTER = 'chatandbuild-prod'
           } else if (BRANCH == 'staging') {
-            APP_ENV = 'staging'
+            env.APP_ENV = 'stg'
+            env.GKE_CLUSTER = 'chatandbuild-staging'
+          } else if (BRANCH == 'test') {
+            env.APP_ENV = 'stg'
+            env.GKE_CLUSTER = 'chatandbuild-test'
           } else {
             echo "Unsupported branch: ${BRANCH}"
             error("Unsupported branch: ${BRANCH}")
           }
-          GKE_CLUSTER = "${APP_ENV}-cluster"
+          env.KUBECONFIG = "${pwd(tmp: true)}/kubeconfig"
         }
       }
     }
 
-    stage('Authenticate with GCP') {
+    stage('Detect Application Changes') {
       steps {
         script {
-          withCredentials([
-            file(credentialsId: 'gcp-sa-json', variable: 'GOOGLE_APPLICATION_CREDENTIALS'),
-            string(credentialsId: 'gcp-project-name', variable: 'GCP_PROJECT')
-          ]) {
-            sh """
-              gcloud auth activate-service-account --key-file=$GOOGLE_APPLICATION_CREDENTIALS
-              gcloud config set project $GCP_PROJECT
-              gcloud container clusters get-credentials $GKE_CLUSTER --zone $GKE_REGION
-            """
-          }
-        }
-      }
-    }
-
-    stage('Build & Push Image to GCR') {
-      steps {
-        catchError(buildResult: 'FAILURE') {
-          withCredentials([string(credentialsId: 'gcp-project-name', variable: 'GCP_PROJECT')]) {
-            sh """
-              docker build --platform=linux/amd64 -t nest-api:$SHORTHASH -f deployment/Dockerfile .
-              docker tag nest-api:$SHORTHASH gcr.io/$GCP_PROJECT/$GCR_REPO:$SHORTHASH
-              gcloud auth configure-docker
-              docker push gcr.io/$GCP_PROJECT/$GCR_REPO:$SHORTHASH
-            """
-          }
-        }
-      }
-    }
-
-    stage('Deploy to GKE') {
-      steps {
-        catchError(buildResult: 'FAILURE') {
-          withCredentials([
-            string(credentialsId: 'gcp-project-name', variable: 'GCP_PROJECT')
-          ]) {
-            sh """
-              cat deployment/deployment.yaml | sed -e 's|{{BASE_REPOSITORY}}|gcr.io/${GCP_PROJECT}|g' -e 's|{{SHORTHASH}}|${SHORTHASH}|g' | kubectl apply -f -
-              kubectl apply -f deployment/cronjob.yaml
-            """
-          }
-        }
-      }
-    }
-
-    stage('Notify Slack') {
-      steps {
-        script {
-          withCredentials([string(credentialsId: 'slack-channel', variable: 'SLACK_CHANNEL')]) {
-            def slackMessage
-            def prettyAppEnv = (APP_ENV == 'prod') ? 'PRODUCTION' : (APP_ENV == 'staging') ? 'STAGING' : 'Unknown'
-
-            if (currentBuild.resultIsBetterOrEqualTo('SUCCESS')) {
-              slackMessage = "<!channel> <App name> ${prettyAppEnv} API is successfully deployed.\n${env.BUILD_URL}"
-
-              def attachments = [
-                [
-                  text: slackMessage,
-                  fallback: slackMessage,
-                  color: currentBuild.resultIsBetterOrEqualTo('SUCCESS') ? 'good' : 'danger'
-                ]
-              ]
-
-              slackSend(channel: "${SLACK_CHANNEL}", attachments: attachments)
+          if (params.FORCE_DEPLOY) {
+            env.DEPLOY_APPLICATION = 'true'
+            echo 'FORCE_DEPLOY is enabled; deployment will run.'
+          } else if (!env.GIT_PREVIOUS_SUCCESSFUL_COMMIT?.trim() || sh(
+            script: 'git cat-file -e "${GIT_PREVIOUS_SUCCESSFUL_COMMIT}^{commit}"',
+            returnStatus: true
+          ) != 0) {
+            env.DEPLOY_APPLICATION = 'true'
+            echo 'No usable previous successful commit; deployment will run.'
+          } else {
+            def diffStatus = sh(
+              script: '''
+                set -eu
+                git cat-file -e "${GIT_COMMIT}^{commit}"
+                git diff --quiet "$GIT_PREVIOUS_SUCCESSFUL_COMMIT" "$GIT_COMMIT" -- \\
+                  src prisma 'prisma*.config.ts' public scripts \\
+                  package.json yarn.lock nest-cli.json 'rspack*.js' 'tsconfig*.json' \\
+                  .dockerignore deployment/Dockerfile deployment/Jenkinsfile.gcp \\
+                  deployment/deployment.yaml deployment/cronjob.yaml
+              ''',
+              returnStatus: true
+            )
+            if (diffStatus == 0) {
+              env.DEPLOY_APPLICATION = 'false'
+              echo 'No deployment inputs changed; deployment will be skipped.'
+            } else if (diffStatus == 1) {
+              env.DEPLOY_APPLICATION = 'true'
+              echo 'Deployment inputs changed; deployment will run.'
+            } else {
+              error("Application change detection failed with exit code ${diffStatus}")
             }
           }
         }
       }
     }
 
+    stage('Authenticate with GCP') {
+      when { expression { env.DEPLOY_APPLICATION == 'true' } }
+      steps {
+        sh '''
+          set -eu
+          : "${GCP_PROJECT:?Configure GCP_PROJECT as a Jenkins global environment variable}"
+          : "${GKE_REGION:?Configure GKE_REGION as a Jenkins global environment variable}"
+          unset GOOGLE_APPLICATION_CREDENTIALS
+          ACTIVE_ACCOUNT=$(gcloud auth list --filter=status:ACTIVE --format="value(account)")
+          if [ -z "$ACTIVE_ACCOUNT" ]; then
+            echo "No active GCP account found; verify GCE VM service account attachment and scopes" >&2
+            exit 1
+          fi
+          echo "Authenticated with GCE metadata service account: $ACTIVE_ACCOUNT"
+          gcloud container clusters get-credentials "$GKE_CLUSTER" --project "$GCP_PROJECT" --zone "$GKE_REGION" --internal-ip
+        '''
+      }
+    }
+
+    stage('Build & Push Image to Artifact Registry') {
+      when { expression { env.DEPLOY_APPLICATION == 'true' } }
+      steps {
+        sh '''
+          set -eu
+          unset GOOGLE_APPLICATION_CREDENTIALS
+          repository="$ARTIFACT_REGISTRY/$GCP_PROJECT/$ARTIFACT_REGISTRY_REPO/$IMAGE_REPO"
+          docker build --platform=linux/amd64 -t "$repository:$SHORTHASH" -f deployment/Dockerfile .
+          gcloud auth configure-docker "$ARTIFACT_REGISTRY" --quiet
+          docker push "$repository:$SHORTHASH"
+        '''
+        script {
+          env.PUSHED_IMAGE = "${env.ARTIFACT_REGISTRY}/${env.GCP_PROJECT}/${env.ARTIFACT_REGISTRY_REPO}/${env.IMAGE_REPO}:${env.SHORTHASH}"
+        }
+      }
+    }
+
+    stage('Deploy to GKE') {
+      when { expression { env.DEPLOY_APPLICATION == 'true' } }
+      steps {
+        sh '''
+          set -eu
+          unset GOOGLE_APPLICATION_CREDENTIALS
+          manifests=$(mktemp -d)
+          trap 'rm -rf "$manifests"' EXIT
+          sed -e "s|{{BASE_REPOSITORY}}|$ARTIFACT_REGISTRY/$GCP_PROJECT/$ARTIFACT_REGISTRY_REPO|g" -e "s|{{SHORTHASH}}|$SHORTHASH|g" deployment/deployment.yaml > "$manifests/deployment.yaml"
+          kubectl -n default apply -f "$manifests/deployment.yaml"
+          kubectl -n default rollout status deployment/nest-api --timeout=5m
+          kubectl -n default rollout status deployment/nest-worker --timeout=5m
+          for deployment in nest-api nest-worker; do
+            image=$(kubectl -n default get deployment "$deployment" -o jsonpath='{.spec.template.spec.containers[0].image}')
+            test "$image" = "$ARTIFACT_REGISTRY/$GCP_PROJECT/$ARTIFACT_REGISTRY_REPO/$IMAGE_REPO:$SHORTHASH"
+          done
+        '''
+        script {
+          env.DEPLOYMENT_VERIFIED = 'true'
+        }
+      }
+    }
   }
 
   post {
-    failure {
+    always {
       script {
         withCredentials([string(credentialsId: 'slack-channel', variable: 'SLACK_CHANNEL')]) {
-          def prettyAppEnv = (APP_ENV == 'prod') ? 'PRODUCTION' : (APP_ENV == 'staging') ? 'STAGING' : 'Unknown'
+          def prettyAppEnv = [main: 'PRODUCTION', staging: 'STAGING', test: 'TEST'][env.BRANCH_NAME] ?: 'Unknown'
+          def deployed = env.DEPLOYMENT_VERIFIED == 'true'
+          def skipped = currentBuild.currentResult == 'SUCCESS' && env.DEPLOY_APPLICATION == 'false'
+          def succeeded = currentBuild.currentResult == 'SUCCESS' && deployed
+
+          def statusTitle
+          def statusSummary
+          def color
+          if (succeeded) {
+            statusTitle = "✅ ${env.IMAGE_REPO} — ${prettyAppEnv} deployed"
+            statusSummary = 'API and worker rollouts were verified on GKE.'
+            color = 'good'
+          } else if (skipped) {
+            statusTitle = "⏭️ ${env.IMAGE_REPO} — ${prettyAppEnv} deployment skipped"
+            statusSummary = 'No deployment inputs changed since the previous successful build.'
+            color = '#439FE0'
+          } else {
+            statusTitle = "❌ ${env.IMAGE_REPO} — ${prettyAppEnv} deployment failed"
+            statusSummary = "Jenkins result: ${currentBuild.currentResult}. Open the build for logs."
+            color = 'danger'
+          }
+
           def attachments = [
             [
-              text: "<!channel> <App name> ${prettyAppEnv} API deployment failed.\n${env.BUILD_URL}",
-              fallback: "<!channel> <App name> ${prettyAppEnv} API deployment failed.\n${env.BUILD_URL}",
-              color: 'danger'
+              fallback: "${statusTitle}. ${env.BUILD_URL}",
+              color: color,
+              title: statusTitle,
+              title_link: env.BUILD_URL,
+              text: statusSummary,
+              fields: [
+                [title: 'Environment', value: prettyAppEnv, short: true],
+                [title: 'Image', value: env.PUSHED_IMAGE ?: 'Not pushed', short: true],
+              ],
             ]
           ]
+          if (!skipped) {
+            attachments[0].pretext = '<!channel>'
+          }
           slackSend(channel: "${SLACK_CHANNEL}", attachments: attachments)
         }
       }

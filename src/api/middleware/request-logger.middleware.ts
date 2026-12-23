@@ -5,7 +5,6 @@ import { InternalUrl } from '@/health/health.constants.js';
 import { LOGGER_CONTEXT } from '@/logging/logger.constants.js';
 import {
   createRequestLogContext,
-  getLogUserId,
   runWithRequestLogContext,
   sanitizeLogUrl,
 } from '@/logging/request-log-context.js';
@@ -16,20 +15,20 @@ export class RequestLoggerMiddleware implements NestMiddleware {
 
   use(req: Request, res: Response, next: NextFunction) {
     const requestContext = createRequestLogContext(req);
-    const common = {
+    const getCommon = () => ({
       requestId: requestContext.requestId,
       request: requestContext.request,
-      userId: getLogUserId(req.user),
+      userId: requestContext.getUserId?.(),
       host: req.ip,
       origin: req.headers.origin,
       userAgent: req.headers['user-agent'],
-    };
+    });
 
     res.on('error', (err) => {
       this.logger.error(
         {
           message: `[${req.method}] ${sanitizeLogUrl(req.originalUrl || req.url)} - ${err.name}`,
-          ...common,
+          ...getCommon(),
         },
         err,
         LOGGER_CONTEXT.WEB,
@@ -46,7 +45,7 @@ export class RequestLoggerMiddleware implements NestMiddleware {
         this.logger.error(
           {
             message: `[${req.method}] ${sanitizeLogUrl(req.originalUrl || req.url)} - ${statusCode}`,
-            ...common,
+            ...getCommon(),
           },
           '',
           LOGGER_CONTEXT.WEB,
@@ -59,7 +58,7 @@ export class RequestLoggerMiddleware implements NestMiddleware {
           this.logger.log(
             {
               message: `[${req.method}] ${path} - ${statusCode}`,
-              ...common,
+              ...getCommon(),
             },
             LOGGER_CONTEXT.WEB,
           );

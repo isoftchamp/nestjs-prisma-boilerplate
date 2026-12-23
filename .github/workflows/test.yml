@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - staging
+      - test
       - develop
 
 concurrency:
@@ -90,7 +91,7 @@ jobs:
             esac
 
             case "$file" in
-              deployment/*.yml|deployment/*.yaml|k8s/*.yml|k8s/*.yaml)
+              deployment/*.yml|deployment/*.yaml|k8s/*.yml|k8s/*.yaml|k8s/**/*.yml|k8s/**/*.yaml)
                 manifests=true
                 ;;
             esac
@@ -110,7 +111,7 @@ jobs:
 
           while IFS= read -r file; do
             case "$file" in
-              deployment/*.yml|deployment/*.yaml|k8s/*.yml|k8s/*.yaml)
+              deployment/*.yml|deployment/*.yaml|k8s/*.yml|k8s/*.yaml|k8s/**/*.yml|k8s/**/*.yaml)
                 [ -f "$file" ] || continue
                 python3 - "$file" <<'PY'
           import pathlib

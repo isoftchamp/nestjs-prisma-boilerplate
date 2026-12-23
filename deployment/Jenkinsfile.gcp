@@ -15,6 +15,7 @@ pipeline {
     ARTIFACT_REGISTRY = 'asia-southeast1-docker.pkg.dev'
     ARTIFACT_REGISTRY_REPO = 'apps'
     IMAGE_REPO = 'nest-api'
+    GITHUB_REPOSITORY = ''
   }
 
   stages {
@@ -147,6 +148,119 @@ pipeline {
           def deployed = env.DEPLOYMENT_VERIFIED == 'true'
           def skipped = currentBuild.currentResult == 'SUCCESS' && env.DEPLOY_APPLICATION == 'false'
           def succeeded = currentBuild.currentResult == 'SUCCESS' && deployed
+          def githubRepository = env.GITHUB_REPOSITORY?.trim()
+          if (!githubRepository) {
+            try {
+              githubRepository = sh(
+                script: '''
+                  remote_url=$(git config --get remote.origin.url || true)
+                  remote_url=${remote_url%.git}
+                  printf '%s\\n' "$remote_url" | sed -nE 's#^(https?://[^/]*github\\.com/|ssh://git@github\\.com/|git@github\\.com:)([^/]+/[^/]+)$#\\2#p'
+                ''',
+                returnStdout: true
+              ).trim()
+            } catch (remoteError) {
+              echo 'Git remote lookup failed; skipping GitHub links.'
+            }
+          }
+          def githubBaseUrl = githubRepository ? "https://github.com/${githubRepository}" : ''
+          def commitSha = env.GIT_COMMIT?.trim()
+          def buildLink = "<${env.BUILD_URL}|Jenkins #${env.BUILD_NUMBER}>"
+          def escapeSlack = { value, maxLength ->
+            (value?.toString()?.replaceAll(/\s+/, ' ')?.trim() ?: 'Unknown')
+              .take(maxLength)
+              .replace('&', '&amp;')
+              .replace('<', '&lt;')
+              .replace('>', '&gt;')
+          }
+
+          def sourceField = 'Commit metadata unavailable'
+          def changeField = 'Unavailable'
+          def pullRequest = []
+          if (commitSha) {
+            def shortCommit = commitSha.take(7)
+            def commitLink = githubBaseUrl ? "<${githubBaseUrl}/commit/${commitSha}|${shortCommit}>" : shortCommit
+            sourceField = commitLink
+            def previousCommit = env.GIT_PREVIOUS_SUCCESSFUL_COMMIT?.trim()
+            if (previousCommit && previousCommit != commitSha) {
+              def compareLabel = "${previousCommit.take(7)}...${shortCommit}"
+              changeField = githubBaseUrl ? "<${githubBaseUrl}/compare/${previousCommit}...${commitSha}|${compareLabel}>" : compareLabel
+            } else {
+              changeField = commitLink
+            }
+            try {
+              def subject = sh(script: 'git log -1 --pretty=%s "$GIT_COMMIT"', returnStdout: true).trim()
+              def author = sh(script: 'git log -1 --pretty=%an "$GIT_COMMIT"', returnStdout: true).trim()
+              sourceField = "${commitLink} ${escapeSlack(subject, 180)}\nCommit by ${escapeSlack(author, 80)}"
+            } catch (lookupError) {
+              echo 'Commit details unavailable; using the commit link.'
+            }
+            if (githubRepository) {
+              try {
+                withEnv(["GITHUB_REPOSITORY=${githubRepository}"]) {
+                  withCredentials([usernamePassword(
+                    credentialsId: 'cnb-jenkins-ci',
+                    usernameVariable: 'GITHUB_APP_ID',
+                    passwordVariable: 'GITHUB_TOKEN'
+                  )]) {
+                    def prLine = sh(
+                      script: '''#!/usr/bin/env bash
+set +x
+set -euo pipefail
+gh_api() {
+  curl -fsS --max-time 10 -H "Accept: application/vnd.github+json" -H "Authorization: Bearer $GITHUB_TOKEN" "$1"
+}
+api="https://api.github.com/repos/$GITHUB_REPOSITORY"
+pr_number=$(git log -1 --pretty=%s "$GIT_COMMIT" | jq -Rr '(capture("^Merge pull request #(?<n>[0-9]+)") // capture("[(]#(?<n>[0-9]+)[)]$")) | .n // empty')
+if [[ -z "$pr_number" ]]; then
+  pr_number=$(gh_api "$api/commits/$GIT_COMMIT/pulls" |
+    jq -r --arg branch "$BRANCH_NAME" '[.[] | select(.merged_at != null and .base.ref == $branch)][0].number // empty')
+fi
+if [[ -n "$pr_number" ]]; then
+  gh_api "$api/pulls/$pr_number" |
+    jq -r --arg branch "$BRANCH_NAME" 'select(.merged_at != null and .base.ref == $branch) | [.number, .title, .user.login, .merged_by.login] | map((. // "") | tostring | gsub("[[:space:]]+"; " ")) | join("\\t")'
+fi
+''',
+                      returnStdout: true
+                    ).trim()
+                    def values = prLine.split('\t', -1)
+                    if (values.size() == 4 && values[0] ==~ /[0-9]+/) {
+                      pullRequest = values.toList()
+                    }
+                  }
+                }
+              } catch (lookupError) {
+                echo 'PR metadata lookup failed; using commit metadata.'
+              }
+            }
+          }
+
+          def manualActor = env.BUILD_USER_ID?.trim()
+          if (!manualActor) {
+            try {
+              def userCauses = currentBuild.getBuildCauses('hudson.model.Cause$UserIdCause')
+              if (userCauses) {
+                manualActor = userCauses[0].userId ?: userCauses[0].userName
+              }
+            } catch (causeError) {
+              echo 'Build actor unavailable.'
+            }
+          }
+          def trigger = 'SCM push'
+          if (manualActor) {
+            trigger = "Manual${params.FORCE_DEPLOY ? ' / forced' : ''} by @${escapeSlack(manualActor, 80)}"
+          } else if (params.FORCE_DEPLOY) {
+            trigger = 'Forced deployment'
+          } else if (pullRequest) {
+            trigger = 'Pull request merge'
+          }
+          if (pullRequest && githubBaseUrl) {
+            def (number, title, author, mergedBy) = pullRequest
+            sourceField = "<${githubBaseUrl}/pull/${number}|#${number} ${escapeSlack(title, 180)}>\nCreated by @${escapeSlack(author, 80)}"
+            if (mergedBy) {
+              sourceField += " • merged by @${escapeSlack(mergedBy, 80)}"
+            }
+          }
 
           def statusTitle
           def statusSummary
@@ -161,10 +275,10 @@ pipeline {
             color = '#439FE0'
           } else {
             statusTitle = "❌ ${env.IMAGE_REPO} — ${prettyAppEnv} deployment failed"
-            statusSummary = "Jenkins result: ${currentBuild.currentResult}. Open the build for logs."
+            statusSummary = "Jenkins result: ${currentBuild.currentResult}. Open the build for the failed stage and logs."
             color = 'danger'
           }
-
+          def duration = currentBuild.durationString?.replace(' and counting', '') ?: 'Unknown'
           def attachments = [
             [
               fallback: "${statusTitle}. ${env.BUILD_URL}",
@@ -173,9 +287,15 @@ pipeline {
               title_link: env.BUILD_URL,
               text: statusSummary,
               fields: [
+                [title: 'Source', value: sourceField, short: false],
                 [title: 'Environment', value: prettyAppEnv, short: true],
+                [title: 'Trigger', value: trigger, short: true],
+                [title: 'Changes', value: changeField, short: true],
                 [title: 'Image', value: env.PUSHED_IMAGE ?: 'Not pushed', short: true],
+                [title: 'Deployment', value: "${buildLink} • ${duration}", short: false]
               ],
+              footer: "${escapeSlack(env.JOB_NAME, 120)} • ${escapeSlack(env.BRANCH_NAME, 80)}",
+              mrkdwn_in: ['text', 'fields']
             ]
           ]
           if (!skipped) {

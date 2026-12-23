@@ -6,7 +6,7 @@ import { AppEnvironment, type Environment } from './environment.js';
 export const parseAllowedCors = (raw: string | undefined): string[] =>
   raw
     ?.split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean) ?? [];
 
 export const createAppConfig = (environment: Environment) => ({

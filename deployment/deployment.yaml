@@ -35,6 +35,8 @@ spec:
             - secretRef:
                 name: nest-api
           env:
+            - name: APP_PORT
+              value: '5000'
             - name: LOGGER_POD_NAME
               valueFrom:
                 fieldRef:
@@ -48,15 +50,15 @@ spec:
                 fieldRef:
                   fieldPath: spec.nodeName
             - name: HEALTHCHECK_PORT
-              value: '5300'
+              value: '5000'
           imagePullPolicy: Always
           ports:
-            - containerPort: 5300
+            - containerPort: 5000
           command: ['node', 'build/api/main.js']
           readinessProbe:
             httpGet:
               path: /healthcheck
-              port: 5300
+              port: 5000
             initialDelaySeconds: 10
             periodSeconds: 10
             timeoutSeconds: 10
@@ -65,14 +67,14 @@ spec:
           startupProbe:
             httpGet:
               path: /healthcheck/live
-              port: 5300
+              port: 5000
             periodSeconds: 10
             timeoutSeconds: 10
             failureThreshold: 20
           livenessProbe:
             httpGet:
               path: /healthcheck/live
-              port: 5300
+              port: 5000
             initialDelaySeconds: 30
             periodSeconds: 10
             timeoutSeconds: 10
@@ -86,19 +88,21 @@ spec:
               cpu: 1000m
               memory: 2Gi
             requests:
-              cpu: 500m
-              memory: 1Gi
+              cpu: 250m
+              memory: 512Mi
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: nest-api
+  namespace: default
   annotations:
     alb.ingress.kubernetes.io/healthcheck-path: /healthcheck
+    cloud.google.com/neg: '{"ingress":true}'
 spec:
   type: NodePort
   ports:
-    - port: 5300
+    - port: 5000
       name: nest-api
   selector:
     app: nest-api
@@ -140,6 +144,8 @@ spec:
             - secretRef:
                 name: nest-api
           env:
+            - name: WORKER_PORT
+              value: '5001'
             - name: LOGGER_POD_NAME
               valueFrom:
                 fieldRef:
@@ -153,29 +159,29 @@ spec:
                 fieldRef:
                   fieldPath: spec.nodeName
             - name: HEALTHCHECK_PORT
-              value: '5301'
+              value: '5001'
           imagePullPolicy: Always
           ports:
-            - containerPort: 5301
+            - containerPort: 5001
           command: ['node', 'build/worker/main.js']
           readinessProbe:
             httpGet:
               path: /healthcheck
-              port: 5301
+              port: 5001
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
           startupProbe:
             httpGet:
               path: /healthcheck/live
-              port: 5301
+              port: 5001
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 20
           livenessProbe:
             httpGet:
               path: /healthcheck/live
-              port: 5301
+              port: 5001
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
@@ -188,5 +194,5 @@ spec:
               cpu: 1000m
               memory: 2Gi
             requests:
-              cpu: 500m
-              memory: 1Gi
+              cpu: 250m
+              memory: 512Mi

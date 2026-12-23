@@ -41,7 +41,7 @@ spec:
                 - 'x-webhook-password: $(WEBHOOK_PASSWORD)'
                 - -d
                 - '{}'
-                - 'http://nest-api.default.svc.cluster.local:5300/webhook/scheduled-task'
+                - 'http://nest-api.default.svc.cluster.local:5000/webhook/scheduled-task'
               env:
                 - name: WEBHOOK_PASSWORD
                   valueFrom:

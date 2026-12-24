@@ -10,7 +10,8 @@ import { Socket } from 'socket.io';
 
 import { type Configuration, configuration } from '@/config/configuration.js';
 import { LOGGER_CONTEXT } from '@/logging/logger.constants.js';
-import { sanitizeLogUrl } from '@/logging/request-log-context.js';
+
+import { getSocketLogMetadata } from './socket-log-metadata.helper.js';
 
 @Catch()
 export class WsExceptionFilter implements ExceptionFilter {
@@ -35,24 +36,11 @@ export class WsExceptionFilter implements ExceptionFilter {
     this.logger.error(
       {
         message: exception instanceof Error ? exception.message : 'WebSocket exception',
-        socket: this.getSocketLogMetadata(client),
+        socket: getSocketLogMetadata(client),
         error: exception instanceof Error ? exception : undefined,
       },
       trace,
       LOGGER_CONTEXT.GATEWAYS,
     );
-  }
-
-  private getSocketLogMetadata(socket: Socket) {
-    return {
-      id: socket.id,
-      namespace: socket.nsp?.name,
-      path: sanitizeLogUrl(socket.handshake?.url),
-      address: socket.handshake?.address,
-      origin: socket.handshake?.headers?.origin,
-      referer: socket.handshake?.headers?.referer,
-      userAgent: socket.handshake?.headers?.['user-agent'],
-      transport: socket.conn?.transport?.name,
-    };
   }
 }

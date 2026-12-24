@@ -21,8 +21,6 @@ import { RedisModule } from './redis/redis.module.js';
       imports: [ConfigModule, RedisModule],
       inject: [configuration.KEY, RedisResourcesService],
       useFactory: async (config: Configuration, redisResources: RedisResourcesService) => {
-        const prefix = `{${config.app.name}}:${config.app.environment}`;
-
         return {
           connection: redisResources.bullConnection,
           defaultJobOptions: {
@@ -36,7 +34,7 @@ import { RedisModule } from './redis/redis.module.js';
             },
             attempts: 3,
           },
-          prefix,
+          prefix: config.redis.keyPrefix,
         };
       },
     }),

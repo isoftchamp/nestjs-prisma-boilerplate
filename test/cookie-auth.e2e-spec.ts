@@ -89,6 +89,9 @@ describe('Cookie Session Auth (e2e)', () => {
         environment: 'test',
         allowedCors: ['https://web.example.com'],
       },
+      redis: {
+        keyPrefix: '{test-app}:test',
+      },
       auth: {
         mode: AuthMode.Cookie,
         session: {

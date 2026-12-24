@@ -10,16 +10,12 @@ import { Prisma } from '@prisma/client';
 
 import { type Configuration } from '@/config/configuration.js';
 import { LOGGER_CONTEXT } from '@/logging/logger.constants.js';
-import { getLogUserId, sanitizeLogUrl } from '@/logging/request-log-context.js';
-
-type RequestLogSource = {
-  method?: string;
-  originalUrl?: string;
-  url?: string;
-  ip?: string;
-  headers?: Record<string, string | string[] | undefined>;
-  user?: unknown;
-};
+import {
+  type RequestLogSource,
+  createRequestLogContext,
+  getLogUserId,
+  sanitizeLogUrl,
+} from '@/logging/request-log-context.js';
 
 type ResponseWithLocals = {
   locals: Record<string, unknown>;
@@ -87,7 +83,10 @@ export class AllExceptionFilter implements ExceptionFilter {
     this.logger.error(
       {
         message,
-        request: this.getRequestLogMetadata(request, status),
+        request: {
+          ...createRequestLogContext(request).request,
+          statusCode: status,
+        },
         userId: getLogUserId(request.user),
         error: exception instanceof Error ? exception : undefined,
       },
@@ -96,16 +95,5 @@ export class AllExceptionFilter implements ExceptionFilter {
     );
 
     response.status(status).json(result);
-  }
-
-  private getRequestLogMetadata(request: RequestLogSource, statusCode: number) {
-    return {
-      method: request.method,
-      url: sanitizeLogUrl(request.originalUrl || request.url),
-      statusCode,
-      host: request.ip,
-      origin: request.headers?.origin,
-      userAgent: request.headers?.['user-agent'],
-    };
   }
 }

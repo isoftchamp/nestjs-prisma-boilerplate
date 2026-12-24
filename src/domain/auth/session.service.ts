@@ -27,7 +27,7 @@ export class SessionService {
     @Inject(configuration.KEY) private readonly config: Configuration,
     private readonly redisResources: RedisResourcesService,
   ) {
-    this.keyPrefix = `{${config.app.name}}:${config.app.environment}`;
+    this.keyPrefix = config.redis.keyPrefix;
   }
 
   getCookieName(): string {

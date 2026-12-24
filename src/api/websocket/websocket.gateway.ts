@@ -15,6 +15,7 @@ import { parseAllowedCors } from '@/config/app.config.js';
 import { type Configuration, configuration } from '@/config/configuration.js';
 import { RedisMode } from '@/config/environment.js';
 import { LOGGER_CONTEXT } from '@/logging/logger.constants.js';
+import { parseRedisUrl } from '@/redis/redis-url.helper.js';
 
 import { SocketAuthMiddleware } from './socket-auth.middleware.js';
 import { WEBSOCKET_TRANSPORTS } from './websocket.constants.js';
@@ -70,15 +71,15 @@ export class WebsocketGateway
           },
         });
       } else {
-        const discoveryUrl = new URL(redisUrl);
+        const { username, password, tls } = parseRedisUrl(redisUrl);
         this.redisPubClient = createCluster({
           rootNodes: [{ url: redisUrl }],
           useReplicas: true,
           defaults: {
-            username: discoveryUrl.username ? decodeURIComponent(discoveryUrl.username) : undefined,
-            password: discoveryUrl.password ? decodeURIComponent(discoveryUrl.password) : undefined,
+            username,
+            password,
             socket: {
-              ...(discoveryUrl.protocol === 'rediss:' ? { tls: true } : {}),
+              ...(tls ? { tls: true } : {}),
               reconnectStrategy: (retries) => Math.min(retries * 100, 5000),
             },
           },

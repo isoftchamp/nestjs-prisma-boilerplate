@@ -7,8 +7,8 @@ import { type Configuration, configuration } from '@/config/configuration.js';
 import { AuthService } from '@/domain/auth/auth.service.js';
 import { SessionService } from '@/domain/auth/session.service.js';
 import { LOGGER_CONTEXT } from '@/logging/logger.constants.js';
-import { sanitizeLogUrl } from '@/logging/request-log-context.js';
 
+import { getSocketLogMetadata } from './socket-log-metadata.helper.js';
 import { Socket } from './websocket.types.js';
 
 @Injectable()
@@ -34,7 +34,7 @@ export class SocketAuthMiddleware implements NestMiddleware {
       this.logger.error(
         {
           message,
-          socket: this.getSocketLogMetadata(socket),
+          socket: getSocketLogMetadata(socket),
           error: err instanceof Error ? err : undefined,
         },
         err instanceof Error ? err.stack : undefined,
@@ -101,20 +101,5 @@ export class SocketAuthMiddleware implements NestMiddleware {
     }
 
     socket.user = user;
-  }
-
-  private getSocketLogMetadata(socket: Socket) {
-    const url = socket.handshake?.url;
-
-    return {
-      id: socket.id,
-      namespace: socket.nsp?.name,
-      path: sanitizeLogUrl(url),
-      address: socket.handshake?.address,
-      origin: socket.handshake?.headers?.origin,
-      referer: socket.handshake?.headers?.referer,
-      userAgent: socket.handshake?.headers?.['user-agent'],
-      transport: socket.conn?.transport?.name,
-    };
   }
 }

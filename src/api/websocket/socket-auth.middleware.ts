@@ -2,8 +2,10 @@ import { Inject, Injectable, Logger, NestMiddleware, UnauthorizedException } fro
 import { JwtService } from '@nestjs/jwt';
 import { type ExtendedError } from 'socket.io';
 
+import { AuthMode } from '@/config/auth-mode.js';
 import { type Configuration, configuration } from '@/config/configuration.js';
 import { AuthService } from '@/domain/auth/auth.service.js';
+import { SessionService } from '@/domain/auth/session.service.js';
 import { LOGGER_CONTEXT } from '@/logging/logger.constants.js';
 import { sanitizeLogUrl } from '@/logging/request-log-context.js';
 
@@ -15,33 +17,17 @@ export class SocketAuthMiddleware implements NestMiddleware {
     private readonly jwtService: JwtService,
     @Inject(configuration.KEY) private readonly config: Configuration,
     private readonly authService: AuthService,
+    private readonly sessionService: SessionService,
     private readonly logger: Logger,
   ) {}
 
   async use(socket: Socket, next: (err?: ExtendedError) => void): Promise<void> {
-    const authHeader = socket.handshake?.headers?.authorization;
-    const bearerToken =
-      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
-        ? authHeader.slice('Bearer '.length).trim()
-        : undefined;
-    const token =
-      typeof socket.handshake?.auth?.token === 'string' && socket.handshake.auth.token.trim()
-        ? socket.handshake.auth.token.trim()
-        : bearerToken;
-
-    if (!token) {
-      return next(new UnauthorizedException());
-    }
-
     try {
-      const payload = this.jwtService.verify(token, {
-        secret: this.config.auth.user.secret,
-      });
-      const user = await this.authService.findAuthenticatedUserByEmail(payload.email);
-      if (!user) {
-        throw new UnauthorizedException();
+      if (this.config.auth.mode === AuthMode.Cookie) {
+        await this.authenticateCookieSession(socket);
+      } else {
+        await this.authenticateJwt(socket);
       }
-      socket.user = user; // Attach user info for further usage
       next();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Socket authentication failed';
@@ -56,6 +42,65 @@ export class SocketAuthMiddleware implements NestMiddleware {
       );
       next(new UnauthorizedException());
     }
+  }
+
+  private async authenticateCookieSession(socket: Socket): Promise<void> {
+    if (
+      socket.handshake?.headers?.authorization !== undefined ||
+      socket.handshake?.auth?.token !== undefined
+    ) {
+      throw new UnauthorizedException('Bearer authentication is not allowed in cookie mode');
+    }
+
+    this.sessionService.assertOrigin(socket.handshake?.headers, {
+      secure: socket.handshake?.secure,
+    });
+
+    const rawToken = this.sessionService.extractCookieToken({
+      headers: socket.handshake?.headers,
+    });
+    if (!rawToken) {
+      throw new UnauthorizedException('Session cookie is required');
+    }
+
+    const resolved = await this.sessionService.resolve(rawToken, { slide: false });
+    if (!resolved) {
+      throw new UnauthorizedException('Invalid or expired session');
+    }
+
+    const user = await this.authService.findAuthenticatedUserByEmail(resolved.session.email);
+    if (!user) {
+      throw new UnauthorizedException('Invalid or expired session');
+    }
+
+    socket.user = user;
+    socket.sessionId = resolved.session.id;
+  }
+
+  private async authenticateJwt(socket: Socket): Promise<void> {
+    const authHeader = socket.handshake?.headers?.authorization;
+    const bearerToken =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : undefined;
+    const token =
+      typeof socket.handshake?.auth?.token === 'string' && socket.handshake.auth.token.trim()
+        ? socket.handshake.auth.token.trim()
+        : bearerToken;
+
+    if (!token) {
+      throw new UnauthorizedException('Authentication token is required');
+    }
+
+    const payload = this.jwtService.verify(token, {
+      secret: this.config.auth.user.secret,
+    });
+    const user = await this.authService.findAuthenticatedUserByEmail(payload.email);
+    if (!user) {
+      throw new UnauthorizedException('Invalid or expired token');
+    }
+
+    socket.user = user;
   }
 
   private getSocketLogMetadata(socket: Socket) {

@@ -8,13 +8,13 @@ import {
   OnApplicationShutdown,
 } from '@nestjs/common';
 import type { Cache } from 'cache-manager';
-import { Cluster as IORedisCluster } from 'ioredis';
+import { Cluster as IORedisCluster, Redis } from 'ioredis';
 import Keyv from 'keyv';
 
 import { type Configuration, configuration } from '@/config/configuration.js';
 import { CacheMode, RedisMode } from '@/config/environment.js';
 
-type BullRedisConnection = IORedisCluster | { url: string };
+import { type BullRedisConnection, type SessionRedisClient } from './redis.types.js';
 
 @Injectable()
 export class RedisResourcesService implements OnApplicationShutdown {
@@ -22,10 +22,15 @@ export class RedisResourcesService implements OnApplicationShutdown {
   readonly bullConnection: BullRedisConnection;
 
   private readonly bullCluster?: IORedisCluster;
+  private readonly redisMode: RedisMode;
+  private readonly redisUrl: string;
+  private sessionClient?: SessionRedisClient;
 
   constructor(@Inject(configuration.KEY) config: Configuration) {
     const { app, cache, redis } = config;
     const { mode: redisMode, url } = redis;
+    this.redisMode = redisMode;
+    this.redisUrl = url;
 
     if (cache.mode === CacheMode.Redis) {
       const prefix = `{${app.name}}:${app.environment}`;
@@ -49,7 +54,30 @@ export class RedisResourcesService implements OnApplicationShutdown {
     }
   }
 
+  getSessionClient(): SessionRedisClient {
+    if (this.sessionClient) {
+      return this.sessionClient;
+    }
+
+    if (this.redisMode === RedisMode.Cluster) {
+      this.sessionClient = this.createSessionCluster(this.redisUrl);
+      return this.sessionClient;
+    }
+
+    const client = new Redis(this.redisUrl, {
+      lazyConnect: true,
+      maxRetriesPerRequest: 2,
+      commandTimeout: 3000,
+    });
+    client.on('error', (error) => Logger.error(error, undefined, 'SessionRedis'));
+    this.sessionClient = client;
+    return this.sessionClient;
+  }
+
   async onApplicationShutdown() {
+    if (this.sessionClient && this.sessionClient.status !== 'end') {
+      await this.sessionClient.quit();
+    }
     if (this.bullCluster && this.bullCluster.status !== 'end') {
       await this.bullCluster.quit();
     }
@@ -67,6 +95,24 @@ export class RedisResourcesService implements OnApplicationShutdown {
       },
     });
     cluster.on('error', (error) => Logger.error(error, undefined, 'RedisCluster'));
+    return cluster;
+  }
+
+  private createSessionCluster(url: string) {
+    const discoveryUrl = new URL(url);
+    const cluster = new IORedisCluster(
+      [{ host: discoveryUrl.hostname, port: +(discoveryUrl.port || 6379) }],
+      {
+        redisOptions: {
+          username: discoveryUrl.username ? decodeURIComponent(discoveryUrl.username) : undefined,
+          password: discoveryUrl.password ? decodeURIComponent(discoveryUrl.password) : undefined,
+          tls: discoveryUrl.protocol === 'rediss:' ? {} : undefined,
+          maxRetriesPerRequest: 2,
+          commandTimeout: 3000,
+        },
+      },
+    );
+    cluster.on('error', (error) => Logger.error(error, undefined, 'SessionRedisCluster'));
     return cluster;
   }
 

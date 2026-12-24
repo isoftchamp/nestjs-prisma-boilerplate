@@ -3,7 +3,9 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { timingSafeEqual } from 'crypto';
 import { type NextFunction, type Request, type Response } from 'express';
 
+import { AuthMode } from '@/config/auth-mode.js';
 import { type Configuration, configuration } from '@/config/configuration.js';
+import { CSRF_HEADER_NAME } from '@/domain/auth/auth.constants.js';
 
 function normalizeSwaggerPath(swaggerPath: string): string {
   const normalizedPath = swaggerPath.startsWith('/') ? swaggerPath : `/${swaggerPath}`;
@@ -45,7 +47,9 @@ function createSwaggerAuthMiddleware(username: string, password: string) {
 }
 
 export function setupSwagger(app: INestApplication) {
-  const config = app.get<Configuration>(configuration.KEY).swagger;
+  const fullConfig = app.get<Configuration>(configuration.KEY);
+  const config = fullConfig.swagger;
+  const authConfig = fullConfig.auth;
   const swaggerPath = normalizeSwaggerPath(config.endpoint);
   const { title, description, version, favicon } = config;
   const { username: swaggerBasicAuthUser, password: swaggerBasicAuthPassword } = config.basicAuth;
@@ -69,12 +73,20 @@ export function setupSwagger(app: INestApplication) {
     app.use(`${swaggerPath}-json`, swaggerAuthMiddleware);
   }
 
-  const documentConfig = new DocumentBuilder()
+  const builder = new DocumentBuilder()
     .setTitle(title)
     .setDescription(description)
-    .setVersion(version)
-    .addBearerAuth()
-    .build();
+    .setVersion(version);
+
+  if (authConfig.mode === AuthMode.Cookie) {
+    builder
+      .addCookieAuth(authConfig.session.cookieName)
+      .addApiKey({ type: 'apiKey', in: 'header', name: CSRF_HEADER_NAME }, 'csrf');
+  } else {
+    builder.addBearerAuth();
+  }
+
+  const documentConfig = builder.build();
 
   const document = SwaggerModule.createDocument(app, documentConfig);
 

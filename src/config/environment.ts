@@ -40,6 +40,13 @@ const environmentSchema = z.object({
   ADMIN_REFRESH_SECRET: z.string().min(1).default('ADMIN_REFRESH_SECRET'),
   ADMIN_REFRESH_TOKEN_EXPIRE_IN: z.string().min(1).default('7d'),
 
+  SESSION_SECRET: z.string().optional(),
+  SESSION_COOKIE_NAME: z.string().min(1).default('app_session'),
+  SESSION_IDLE_TTL_SECONDS: z.coerce.number().int().positive().default(604_800),
+  SESSION_MAX_TTL_SECONDS: z.coerce.number().int().positive().default(2_592_000),
+  SESSION_SLIDE_THRESHOLD_SECONDS: z.coerce.number().int().positive().default(3_600),
+  APP_ORIGIN: z.string().optional(),
+
   DATABASE_URL: z.string().optional(),
 
   CACHE_MODE: z.enum(CacheMode).default(CacheMode.Redis),

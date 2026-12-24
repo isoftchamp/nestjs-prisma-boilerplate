@@ -4,9 +4,8 @@ import { Prisma, type User } from '@prisma/client';
 
 import { PrismaService } from '@/data-access/prisma.service.js';
 
+import { type AuthenticatedUser } from './auth.types.js';
 import { hashPassword, verifyPassword } from './password.helper.js';
-
-export type AuthenticatedUser = Omit<User, 'password'>;
 
 @Injectable()
 export class AuthService {

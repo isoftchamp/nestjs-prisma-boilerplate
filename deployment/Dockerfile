@@ -4,6 +4,7 @@ WORKDIR /app
 
 COPY ["package.json", "yarn.lock", "prisma.config.ts", "./"]
 COPY prisma ./prisma
+COPY scripts/generate-prisma-encrypted-fields.ts ./scripts/generate-prisma-encrypted-fields.ts
 RUN yarn install --frozen-lockfile --ignore-scripts
 RUN yarn prisma:generate
 

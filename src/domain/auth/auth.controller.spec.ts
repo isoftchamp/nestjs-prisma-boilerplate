@@ -94,6 +94,8 @@ describe('AuthController', () => {
     vi.spyOn(authService, 'saveUser').mockImplementationOnce(async () => ({
       id: '1',
       email: 'hello@hello.com',
+      emailEncrypted: 'enc:v1.stub',
+      emailHash: 'hash-stub',
       password: 'hello',
       name: 'hello',
       gender: GENDER.MALE,
@@ -105,5 +107,8 @@ describe('AuthController', () => {
     });
     expect(payload).toBeDefined();
     expect(payload.email).toEqual('hello@hello.com');
+    expect(payload).not.toHaveProperty('password');
+    expect(payload).not.toHaveProperty('emailEncrypted');
+    expect(payload).not.toHaveProperty('emailHash');
   });
 });

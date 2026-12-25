@@ -20,7 +20,7 @@
     "debug:worker": "nest start --entryFile worker/main --debug --watch",
     "prod": "node build/api/main.js",
     "prod:worker": "node build/worker/main.js",
-    "prisma:generate": "prisma generate",
+    "prisma:generate": "prisma generate && tsx scripts/generate-prisma-encrypted-fields.ts prisma src/generated/prisma/encrypted-fields.registry.ts",
     "prisma:push": "prisma db push",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
     "lint:check": "eslint \"{src,apps,libs,test}/**/*.ts\"",
@@ -40,6 +40,10 @@
     "prepare": "husky"
   },
   "dependencies": {
+    "@aws-sdk/client-kms": "^3.1197.0",
+    "@azure/identity": "^4.14.1",
+    "@azure/keyvault-keys": "^4.11.0",
+    "@google-cloud/kms": "^6.5.1",
     "@keyv/redis": "^6.1.0",
     "@nestjs/axios": "^12.0.0",
     "@nestjs/bullmq": "^12.0.0",

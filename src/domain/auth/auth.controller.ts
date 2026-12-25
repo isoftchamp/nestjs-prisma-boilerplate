@@ -126,7 +126,7 @@ export class AuthController {
   @ApiMyResponse({ status: 400 })
   async signup(@Body() body: CreateUserDto) {
     const data = await this.authService.saveUser(body);
-    const { password: _password, ...user } = data;
+    const user = this.authService.toAuthenticatedUser(data);
 
     try {
       await this.userQueue.add(AUTH_JOB.SEND_SIGNUP_EMAIL, user);

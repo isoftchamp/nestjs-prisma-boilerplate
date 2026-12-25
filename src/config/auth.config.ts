@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 
 import { AUTH_MODE, AuthMode } from './auth-mode.js';
-import { AppEnvironment, type Environment } from './environment.js';
+import { AppEnvironment, DEV_DEFAULTS, type Environment } from './environment.js';
 
 export const createAuthConfig = (environment: Environment, authMode = AUTH_MODE) => {
   if (environment.SESSION_IDLE_TTL_SECONDS > environment.SESSION_MAX_TTL_SECONDS) {
@@ -21,7 +21,7 @@ export const createAuthConfig = (environment: Environment, authMode = AUTH_MODE)
 
   const explicitSessionSecret = environment.SESSION_SECRET?.trim();
   if (!isLocalHttp) {
-    if (environment.USER_SECRET === 'USER_SECRET') {
+    if (environment.USER_SECRET === DEV_DEFAULTS.USER_SECRET) {
       throw new Error('USER_SECRET must be set to a non-default value in staging/production');
     }
     if (authMode === AuthMode.Cookie && !explicitSessionSecret) {

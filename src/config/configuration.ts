@@ -5,6 +5,7 @@ import { createAuthConfig } from './auth.config.js';
 import { createCacheConfig } from './cache.config.js';
 import { createDatabaseConfig } from './database.config.js';
 import { parseEnvironment } from './environment.js';
+import { createKmsConfig } from './kms.config.js';
 import { createLoggingConfig } from './logging.config.js';
 import { createRedisConfig } from './redis.config.js';
 import { createSwaggerConfig } from './swagger.config.js';
@@ -17,6 +18,7 @@ export const configuration = registerAs('configuration', () => {
     auth: createAuthConfig(environment),
     cache: createCacheConfig(environment),
     database: createDatabaseConfig(environment),
+    kms: createKmsConfig(environment),
     logging: createLoggingConfig(environment),
     redis: createRedisConfig(environment),
     swagger: createSwaggerConfig(environment),

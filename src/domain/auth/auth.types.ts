@@ -1,7 +1,7 @@
 import { type User } from '@prisma/client';
 import { type Request } from 'express';
 
-export type AuthenticatedUser = Omit<User, 'password'>;
+export type AuthenticatedUser = Omit<User, 'password' | 'emailEncrypted' | 'emailHash'>;
 
 export type SessionRecord = {
   id: string;

@@ -1,9 +1,12 @@
 model User {
-  id       String  @id @default(auto()) @map("_id") @db.ObjectId
-  email    String  @unique
-  password String
-  name     String
-  gender   String?
+  id             String  @id @default(auto()) @map("_id") @db.ObjectId
+  /// @encrypted({"encryptedField":"emailEncrypted","plainType":"string","hashField":"emailHash","normalize":"email"})
+  email          String
+  emailEncrypted String? @map("email_encrypted")
+  emailHash      String? @unique @map("email_hash")
+  password       String
+  name           String
+  gender         String?
 
   @@map("users")
 }

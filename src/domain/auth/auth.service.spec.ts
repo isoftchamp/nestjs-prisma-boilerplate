@@ -13,7 +13,7 @@ describe('AuthService', () => {
   let jwtService: JwtService;
   const prismaMock = {
     user: {
-      findUnique: vi.fn(),
+      findFirst: vi.fn(),
       create: vi.fn(),
       delete: vi.fn(),
     },
@@ -36,11 +36,13 @@ describe('AuthService', () => {
     expect(service).toBeDefined();
   });
 
-  it('validates user credentials using Argon2id and strips password', async () => {
+  it('validates user credentials using Argon2id and strips sensitive fields', async () => {
     const passwordHash = await hashPassword('hello');
-    prismaMock.user.findUnique.mockResolvedValue({
+    prismaMock.user.findFirst.mockResolvedValue({
       id: '0195b6e8-0000-7000-8000-000000000001',
       email: 'hello@hello.com',
+      emailEncrypted: 'enc:v1.stub',
+      emailHash: 'hash-stub',
       password: passwordHash,
       name: 'Hello',
       gender: null,
@@ -63,6 +65,8 @@ describe('AuthService', () => {
     const input = { email: 'new@hello.com', password: 'plain-password', name: 'New' };
     prismaMock.user.create.mockImplementation(async ({ data }) => ({
       id: '0195b6e8-0000-7000-8000-000000000002',
+      emailEncrypted: null,
+      emailHash: null,
       gender: null,
       ...data,
     }));
@@ -72,10 +76,12 @@ describe('AuthService', () => {
     expect(created.password).toMatch(/^\$argon2id\$v=19\$/);
   });
 
-  it('strips password in findAuthenticatedUserByEmail', async () => {
-    prismaMock.user.findUnique.mockResolvedValue({
+  it('strips password, emailEncrypted, and emailHash in findAuthenticatedUserByEmail', async () => {
+    prismaMock.user.findFirst.mockResolvedValue({
       id: '0195b6e8-0000-7000-8000-000000000001',
       email: 'hello@hello.com',
+      emailEncrypted: 'enc:v1.stub',
+      emailHash: 'hash-stub',
       password: 'hashed-password',
       name: 'Hello',
       gender: null,
@@ -83,6 +89,8 @@ describe('AuthService', () => {
 
     const user = await service.findAuthenticatedUserByEmail('hello@hello.com');
     expect(user).not.toHaveProperty('password');
+    expect(user).not.toHaveProperty('emailEncrypted');
+    expect(user).not.toHaveProperty('emailHash');
     expect(user?.email).toBe('hello@hello.com');
   });
 

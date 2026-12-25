@@ -8,6 +8,9 @@ import { type Configuration, configuration } from '@/config/configuration.js';
 
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
+import { AppAuthGuard } from './guards/app-auth.guard.js';
+import { SessionService } from './session.service.js';
+import { CookieSessionStrategy } from './strategies/cookie-session.strategy.js';
 import { JwtStrategy } from './strategies/jwt.strategy.js';
 import { LocalStrategy } from './strategies/local.strategy.js';
 
@@ -27,8 +30,15 @@ import { LocalStrategy } from './strategies/local.strategy.js';
       },
     }),
   ],
-  providers: [AuthService, LocalStrategy, JwtStrategy],
+  providers: [
+    AuthService,
+    SessionService,
+    AppAuthGuard,
+    LocalStrategy,
+    JwtStrategy,
+    CookieSessionStrategy,
+  ],
   controllers: [AuthController],
-  exports: [AuthService, JwtModule],
+  exports: [AuthService, SessionService, AppAuthGuard, JwtModule],
 })
 export class AuthModule {}

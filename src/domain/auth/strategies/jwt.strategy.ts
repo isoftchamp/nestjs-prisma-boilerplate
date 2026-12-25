@@ -5,7 +5,8 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 
 import { type Configuration, configuration } from '@/config/configuration.js';
 
-import { AuthService, type AuthenticatedUser } from '../auth.service.js';
+import { AuthService } from '../auth.service.js';
+import { type AuthenticatedUser } from '../auth.types.js';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {

@@ -4,9 +4,8 @@ import { Prisma, type User } from '@prisma/client';
 
 import { PrismaService } from '@/data-access/prisma.service.js';
 
+import { type AuthenticatedUser } from './auth.types.js';
 import { hashPassword, verifyPassword } from './password.helper.js';
-
-export type AuthenticatedUser = Omit<User, 'password'>;
 
 @Injectable()
 export class AuthService {
@@ -16,7 +15,12 @@ export class AuthService {
   ) {}
 
   toAuthenticatedUser(user: User): AuthenticatedUser {
-    const { password: _password, ...authenticatedUser } = user;
+    const {
+      password: _password,
+      emailEncrypted: _emailEncrypted,
+      emailHash: _emailHash,
+      ...authenticatedUser
+    } = user;
     return authenticatedUser;
   }
 
@@ -48,7 +52,7 @@ export class AuthService {
   }
 
   async findUserByEmail(email: string): Promise<User | null> {
-    return this.prisma.user.findUnique({
+    return this.prisma.user.findFirst({
       where: { email },
     });
   }

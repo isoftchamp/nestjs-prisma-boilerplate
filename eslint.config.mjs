@@ -10,7 +10,14 @@ import tsconfig from './tsconfig.json' with { type: 'json' };
 
 export default [
   {
-    ignores: ['build/**', 'coverage/**', 'node_modules/**', '**/*.spec.ts', '**/*.test.ts'],
+    ignores: [
+      'build/**',
+      'coverage/**',
+      'node_modules/**',
+      'src/generated/**',
+      '**/*.spec.ts',
+      '**/*.test.ts',
+    ],
   },
   js.configs.recommended,
   {
